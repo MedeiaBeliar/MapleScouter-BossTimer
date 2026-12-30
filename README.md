@@ -4,6 +4,12 @@
 
 **[스크립트 설치하기](https://raw.githubusercontent.com/MedeiaBeliar/MapleScouter-BossTimer/main/MapleScouter_BossTime.user.js)**
 
+## 실제 적용 화면
+
+![보스별 배율 아래에 예상 클리어 시간이 표시되고, 하단에 보스 시간 20분과 기준 배율 100%가 설정된 환산주스탯 화면](docs/boss-timer.jpg)
+
+첫 줄 두 번째 카드인 익스트림 림보는 **2인 최소컷**이라 2인 기준 **18분 06초**가 표시됩니다. 시간에 마우스를 올리면 솔플과 3인 예상 시간도 확인할 수 있습니다.
+
 ## 설치
 
 1. 브라우저에 [Tampermonkey](https://www.tampermonkey.net/)를 설치합니다.
