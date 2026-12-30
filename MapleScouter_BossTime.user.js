@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         환산주스탯 보스컷 예상 클리어 시간
 // @namespace    local.maplescouter
-// @version      1.7.0
+// @version      1.8.0
 // @homepageURL  https://github.com/MedeiaBeliar/MapleScouter-BossTimer
 // @supportURL   https://github.com/MedeiaBeliar/MapleScouter-BossTimer/issues
 // @updateURL    https://raw.githubusercontent.com/MedeiaBeliar/MapleScouter-BossTimer/main/MapleScouter_BossTime.user.js
@@ -59,6 +59,16 @@
             white-space: nowrap;
             letter-spacing: -0.03em;
             font-variant-numeric: tabular-nums;
+        }
+        [data-msc-players]::after {
+            content: attr(data-msc-players) ' ' attr(data-msc-time);
+            font-size: 0.62rem;
+            letter-spacing: -0.045em;
+            line-height: 0.93rem;
+        }
+        [data-msc-players][data-msc-long]::after {
+            content: attr(data-msc-players) '\\A ' attr(data-msc-time);
+            white-space: pre;
         }
         .msc-time-popover::after {
             content: "";
@@ -119,7 +129,7 @@
         help.textContent = '기능 설명 (필독)';
         const icon = heading.querySelector('button svg');
         if (icon) help.append(icon.cloneNode(true));
-        help.dataset.mscHelp = '90%부터 150%까지 설정할 수 있습니다.\n기준 배율을 150%로 설정하면 보스 시간 20분에서\n환산 150%는 20분, 환산 100%는 30분으로 계산됩니다.\n사이트의 배율과 판정은 바뀌지 않습니다.';
+        help.dataset.mscHelp = '90%부터 150%까지 설정할 수 있습니다.\n기준 배율을 150%로 설정하면 보스 시간 20분에서\n솔플 시간은 환산 150%에서 20분, 100%에서 30분입니다.\n카드에는 제한 시간 내에 필요한 최소 인원을 표시합니다.\n사이트의 배율과 판정은 바뀌지 않습니다.';
         help.addEventListener('focus', () => showTip(help));
         help.addEventListener('blur', hideTip);
         help.addEventListener('click', () => showTip(help));
@@ -180,11 +190,23 @@
         return `${Math.floor(seconds / 60)}분 ${String(seconds % 60).padStart(2, '0')}초`;
     }
 
+    // 파티 표시 배율은 3인분이 모여야 보스 전체 체력을 깎는 기준이다.
+    function combinedRate(percent, party, count) {
+        return percent * count / (party ? 3 : 1);
+    }
+
+    function requiredPlayers(percent, party, limit) {
+        for (let count = 1; count < limit; count++) {
+            if (combinedRate(percent, party, count) >= reference) return count;
+        }
+        return limit;
+    }
+
     function partyTooltip(minutes, percent, party, approximate, limit, lucid) {
         if (!(percent > 0)) return '유효한 파티 배율을 확인할 수 없습니다.';
         const counts = Array.from({ length: limit }, (_, i) => i + 1);
         const lines = counts.map(count => {
-            const rate = party ? percent * count / 3 : percent * count;
+            const rate = combinedRate(percent, party, count);
             const name = count === 1 ? '솔플 예상 시간' : `${count}인 기준`;
             const duration = estimate(minutes, rate, lucid).replace(/^3페 /, '');
             return `${name} ${duration}${rate < reference ? ' (제한 시간 초과)' : ''}`;
@@ -281,17 +303,6 @@
         return undefined;
     }
 
-    // 내 기준보기에서 익스트림 스우가 생략되면 전체 보기 순서를 기준으로 판단한다.
-    const highBosses = new Set([
-        'extreme_bardrix', 'extreme_limbo', 'hard_jupiter', 'extreme_kaling',
-        'extreme_adversary', 'extreme_kalos', 'destiny_bardrix', 'hard_bardrix',
-        'hard_bellona', 'destiny_limbo', 'hard_limbo', 'hard_maleficStar',
-        'normal_jupiter', 'destiny_adversary', 'hard_adversary', 'normal_bardrix',
-        'hard_kaling', 'extreme_seren', 'extreme_blackMage', 'destiny_kaling',
-        'normal_limbo', 'destiny_kalos', 'chaos_kalos', 'normal_bellona',
-        'destiny_seren', 'normal_kaling', 'normal_maleficStar', 'extreme_lotus'
-    ]);
-
     function capacityIn(node, depth = 0) {
         if (!node || typeof node !== 'object' || depth > 10) return;
         if (Array.isArray(node)) {
@@ -363,12 +374,10 @@
                     }
                     const lucid = icon.src.includes('hard_lucid.png');
                     const boss = icon.src.match(/\/([^/?]+)\.png(?:[?#]|$)/)?.[1] || '';
-                    const duoCut = /^2\s*인\s*최소\s*컷$/.test(row.parentElement.firstElementChild.textContent.trim());
                     const limit = capacity(icon, boss);
-                    const duo = limit >= 2 && !lucid && (duoCut || (highBosses.has(boss) && percent < 90));
-                    // [파티] 100%는 3인 중 1인분이다. 인원 보정 후 마지막에만 초를 반올림한다.
-                    const soloPercent = party ? percent / 3 : percent;
-                    const time = percent > 0 ? estimate(minutes, duo ? soloPercent * 2 : percent, lucid)
+                    const players = percent > 0 ? requiredPlayers(percent, party, limit) : 1;
+                    const time = percent > 0
+                        ? estimate(minutes, combinedRate(percent, party, players), lucid)
                         : '계산 불가';
                     if (!originalTitles.has(row)) originalTitles.set(row, row.getAttribute('title'));
                     if (row.getAttribute(label) !== time) row.setAttribute(label, time);
@@ -390,6 +399,9 @@
                     }
                     oldTimes.delete(box);
                     box.dataset.mscTime = time;
+                    if (players > 1) box.dataset.mscPlayers = players + '인';
+                    else delete box.dataset.mscPlayers;
+                    box.toggleAttribute('data-msc-long', time.length > 7);
                     box.dataset.mscTip = partyTooltip(minutes, percent, party, exact === undefined, limit, lucid);
                 }
             }
