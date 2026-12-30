@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         환산주스탯 보스컷 예상 클리어 시간
 // @namespace    local.maplescouter
-// @version      1.6.0
+// @version      1.7.0
 // @homepageURL  https://github.com/MedeiaBeliar/MapleScouter-BossTimer
 // @supportURL   https://github.com/MedeiaBeliar/MapleScouter-BossTimer/issues
 // @updateURL    https://raw.githubusercontent.com/MedeiaBeliar/MapleScouter-BossTimer/main/MapleScouter_BossTime.user.js
@@ -38,10 +38,6 @@
             white-space: nowrap;
             letter-spacing: -0.04em;
         }
-        [${label}]:not(:has(> [data-msc-tip], + [data-msc-party]))::after {
-            content: attr(${label});
-            margin-top: 3px;
-        }
         [data-msc-tip] {
             cursor: help;
             display: block;
@@ -57,8 +53,6 @@
         }
         [data-msc-tip]::after {
             content: attr(data-msc-time);
-        }
-        [${label}]::after, [data-msc-tip]::after {
             display: block;
             font-size: 0.95em;
             line-height: 1.4;
@@ -186,14 +180,16 @@
         return `${Math.floor(seconds / 60)}분 ${String(seconds % 60).padStart(2, '0')}초`;
     }
 
-    function partyTooltip(minutes, percent, party, approximate) {
+    function partyTooltip(minutes, percent, party, approximate, limit, lucid) {
         if (!(percent > 0)) return '유효한 파티 배율을 확인할 수 없습니다.';
-        const counts = party ? [1, 2, 3] : [1, 2];
+        const counts = Array.from({ length: limit }, (_, i) => i + 1);
         const lines = counts.map(count => {
             const rate = party ? percent * count / 3 : percent * count;
             const name = count === 1 ? '솔플 예상 시간' : `${count}인 기준`;
-            return `${name} ${estimate(minutes, rate, false)}${rate < reference ? ' (제한 시간 초과)' : ''}`;
+            const duration = estimate(minutes, rate, lucid).replace(/^3페 /, '');
+            return `${name} ${duration}${rate < reference ? ' (제한 시간 초과)' : ''}`;
         });
+        if (lucid) lines.unshift('하드 루시드 3페이즈 (제한 시간 40초)');
         if (approximate) lines.push('(카드 근삿값)');
         return lines.join('\n');
     }
@@ -309,9 +305,17 @@
         return capacityIn(node.props?.children, depth + 1);
     }
 
+    // 사이트의 입장 제한 인원을 우선하고, 툴팁이 닫혀 있을 때는 확인한 난이도별 값을 사용한다.
+    function defaultCapacity(boss) {
+        if (/^(destiny|champion)_/.test(boss) || /_(hilde|maerin)$/.test(boss)) return 1;
+        if (boss === 'extreme_lotus') return 2;
+        if (/_(bardrix|limbo|jupiter|adversary|bellona|maleficStar)$/.test(boss)) return 3;
+        if (/_(seren|blackMage|kalos|kaling|lotus|verusHilla|darknell|gloom|slime|will|lucid|damien)$/.test(boss)) return 6;
+        return 1;
+    }
+
     const limits = new Map();
-    function soloOnly(icon, boss) {
-        if (/_hilde$/i.test(boss)) return true;
+    function capacity(icon, boss) {
         const button = icon.closest('button');
         const id = button.getAttribute('aria-describedby');
         const detail = id && document.getElementById(id);
@@ -324,8 +328,8 @@
                 if (Array.isArray(children)) limit = capacityIn(children);
             }
         }
-        if (limit > 0) limits.set(boss, limit);
-        return limits.get(boss) === 1;
+        if (Number.isSafeInteger(limit) && limit > 0) limits.set(boss, limit);
+        return limits.get(boss) ?? defaultCapacity(boss);
     }
 
     // 가상 요소로 표시해 원래 배율 텍스트와 사이트의 갱신 동작을 유지한다.
@@ -360,41 +364,33 @@
                     const lucid = icon.src.includes('hard_lucid.png');
                     const boss = icon.src.match(/\/([^/?]+)\.png(?:[?#]|$)/)?.[1] || '';
                     const duoCut = /^2\s*인\s*최소\s*컷$/.test(row.parentElement.firstElementChild.textContent.trim());
-                    const duo = !lucid && (duoCut || (highBosses.has(boss) && percent < 90)) &&
-                        !soloOnly(icon, boss);
-                    const players = duo ? 2 : party ? 3 : 1;
+                    const limit = capacity(icon, boss);
+                    const duo = limit >= 2 && !lucid && (duoCut || (highBosses.has(boss) && percent < 90));
                     // [파티] 100%는 3인 중 1인분이다. 인원 보정 후 마지막에만 초를 반올림한다.
                     const soloPercent = party ? percent / 3 : percent;
                     const time = percent > 0 ? estimate(minutes, duo ? soloPercent * 2 : percent, lucid)
                         : '계산 불가';
-                    const warning = soloPercent < reference ? ' (제한 시간 초과)' : '';
                     if (!originalTitles.has(row)) originalTitles.set(row, row.getAttribute('title'));
                     if (row.getAttribute(label) !== time) row.setAttribute(label, time);
-                    if (lucid || players > 1) {
-                        row.removeAttribute('title');
-                        let box = party
-                            ? row.parentElement.querySelector(':scope > [data-msc-party]')
-                            : row.querySelector(':scope > [data-msc-tip]');
-                        if (!box) {
-                            box = document.createElement('span');
-                            if (party) {
-                                box.dataset.mscParty = '';
-                                row.after(box);
-                            } else row.append(box);
-                        }
+                    row.removeAttribute('title');
+                    let box = party
+                        ? row.parentElement.querySelector(':scope > [data-msc-party]')
+                        : row.querySelector(':scope > [data-msc-tip]');
+                    if (!box) {
+                        box = document.createElement('span');
                         if (party) {
-                            box.className = 'font-medium';
-                            box.style.color = row.style.color;
-                            box.style.fontSize = time.length >= 10 ? '0.58rem' : '0.7rem';
-                        }
-                        oldTimes.delete(box);
-                        box.dataset.mscTime = time;
-                        box.dataset.mscTip = players > 1
-                            ? partyTooltip(minutes, percent, party, exact === undefined)
-                            : `하드 루시드 3페이즈\n40초 안에 3페이즈 체력을 모두 깎아야 합니다.\n예상 소요 시간 ${time.replace(/^3페 /, '')}${warning}`;
-                    } else {
-                        row.title = `예상 클리어 시간 ${time}\n${minutes}분 기준${warning}`;
+                            box.dataset.mscParty = '';
+                            row.after(box);
+                        } else row.append(box);
                     }
+                    if (party) {
+                        box.className = 'font-medium';
+                        box.style.color = row.style.color;
+                        box.style.fontSize = time.length >= 10 ? '0.58rem' : '0.7rem';
+                    }
+                    oldTimes.delete(box);
+                    box.dataset.mscTime = time;
+                    box.dataset.mscTip = partyTooltip(minutes, percent, party, exact === undefined, limit, lucid);
                 }
             }
         }
