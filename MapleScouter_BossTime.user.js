@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         환산주스탯 보스컷 예상 클리어 시간
 // @namespace    local.maplescouter
-// @version      1.5.1
+// @version      1.6.0
 // @homepageURL  https://github.com/MedeiaBeliar/MapleScouter-BossTimer
 // @supportURL   https://github.com/MedeiaBeliar/MapleScouter-BossTimer/issues
 // @updateURL    https://raw.githubusercontent.com/MedeiaBeliar/MapleScouter-BossTimer/main/MapleScouter_BossTime.user.js
@@ -252,14 +252,7 @@
         return match ? Number(match[1].replaceAll(',', '')) : undefined;
     }
 
-    function partyRate(row) {
-        const id = row.getAttribute('aria-describedby');
-        const open = id && document.getElementById(id);
-        if (open) {
-            const rate = parseParty(open.textContent);
-            if (rate !== undefined) return rate;
-        }
-
+    function currentFiber(row) {
         const key = Object.keys(row).find(k => k.startsWith('__reactFiber$'));
         let fiber = key && row[key];
         // React는 렌더링마다 현재 트리와 이전 트리를 교대로 사용한다.
@@ -268,6 +261,17 @@
             while (root.return) root = root.return;
             if (root.stateNode?.current === root.alternate) fiber = fiber.alternate;
         }
+        return fiber;
+    }
+
+    function partyRate(row) {
+        const id = row.getAttribute('aria-describedby');
+        const open = id && document.getElementById(id);
+        if (open) {
+            const rate = parseParty(open.textContent);
+            if (rate !== undefined) return rate;
+        }
+        let fiber = currentFiber(row);
         for (let i = 0; fiber && i < 32; i++, fiber = fiber.return) {
             if (fiber.stateNode === row.parentElement) break;
             const children = fiber.memoizedProps?.children;
@@ -279,6 +283,49 @@
             if (rate !== undefined) return rate;
         }
         return undefined;
+    }
+
+    // 내 기준보기에서 익스트림 스우가 생략되면 전체 보기 순서를 기준으로 판단한다.
+    const highBosses = new Set([
+        'extreme_bardrix', 'extreme_limbo', 'hard_jupiter', 'extreme_kaling',
+        'extreme_adversary', 'extreme_kalos', 'destiny_bardrix', 'hard_bardrix',
+        'hard_bellona', 'destiny_limbo', 'hard_limbo', 'hard_maleficStar',
+        'normal_jupiter', 'destiny_adversary', 'hard_adversary', 'normal_bardrix',
+        'hard_kaling', 'extreme_seren', 'extreme_blackMage', 'destiny_kaling',
+        'normal_limbo', 'destiny_kalos', 'chaos_kalos', 'normal_bellona',
+        'destiny_seren', 'normal_kaling', 'normal_maleficStar', 'extreme_lotus'
+    ]);
+
+    function capacityIn(node, depth = 0) {
+        if (!node || typeof node !== 'object' || depth > 10) return;
+        if (Array.isArray(node)) {
+            for (const item of node) {
+                const limit = capacityIn(item, depth + 1);
+                if (limit) return limit;
+            }
+            return;
+        }
+        if (node.props?.title === '입장 제한 인원') return Number(childText(node));
+        return capacityIn(node.props?.children, depth + 1);
+    }
+
+    const limits = new Map();
+    function soloOnly(icon, boss) {
+        if (/_hilde$/i.test(boss)) return true;
+        const button = icon.closest('button');
+        const id = button.getAttribute('aria-describedby');
+        const detail = id && document.getElementById(id);
+        let limit = Number(detail?.querySelector('[title="입장 제한 인원"]')?.textContent);
+        if (!limit && !limits.has(boss)) {
+            let fiber = currentFiber(button);
+            for (let i = 0; fiber && i < 32 && !limit; i++, fiber = fiber.return) {
+                if (fiber.stateNode === button.parentElement) break;
+                const children = fiber.memoizedProps?.children;
+                if (Array.isArray(children)) limit = capacityIn(children);
+            }
+        }
+        if (limit > 0) limits.set(boss, limit);
+        return limits.get(boss) === 1;
     }
 
     // 가상 요소로 표시해 원래 배율 텍스트와 사이트의 갱신 동작을 유지한다.
@@ -311,7 +358,10 @@
                         row.style.removeProperty('--msc-rate-size');
                     }
                     const lucid = icon.src.includes('hard_lucid.png');
-                    const duo = !lucid && /^2\s*인\s*최소\s*컷$/.test(row.parentElement.firstElementChild.textContent.trim());
+                    const boss = icon.src.match(/\/([^/?]+)\.png(?:[?#]|$)/)?.[1] || '';
+                    const duoCut = /^2\s*인\s*최소\s*컷$/.test(row.parentElement.firstElementChild.textContent.trim());
+                    const duo = !lucid && (duoCut || (highBosses.has(boss) && percent < 90)) &&
+                        !soloOnly(icon, boss);
                     const players = duo ? 2 : party ? 3 : 1;
                     // [파티] 100%는 3인 중 1인분이다. 인원 보정 후 마지막에만 초를 반올림한다.
                     const soloPercent = party ? percent / 3 : percent;
